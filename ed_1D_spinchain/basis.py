@@ -1,160 +1,209 @@
-#import needed functions
+"""Product basis of a chain of spins, optionally restricted to one S^z_tot sector.
+
+A basis state is a list of local levels n_i = S_i + m_i in 0..2S_i. It is stored as one integer,
+the mixed-radix number with site 0 as the most significant digit::
+
+    code = sum_i n_i * w_i,    w_i = prod_{j>i} (2 S_j + 1)
+
+So the states are ordered as in the 2021 code: lexicographically in (n_0, n_1, ...), with
+n = 0 meaning m = -S. A sector keeps that order and drops the states with the wrong S^z_tot.
+Spins are given as numbers (1, 0.5, 1.5, ...) and kept internally as the integers 2S, so
+half-integer spins carry no rounding.
+"""
+from __future__ import annotations
+
+from fractions import Fraction
+from typing import Iterable, Sequence
+
 import numpy as np
-from numpy.lib.scimath import logn
-from scipy.sparse import diags, kron, csr_matrix
-from scipy.sparse.linalg import eigs, eigsh
 
-#import local functions
-import ed_1D_spinchain.variables as variables
-from ed_1D_spinchain.operators import m_s_state_i
+__all__ = ["Basis"]
 
-#works for arbitrary spins
-def createbasis(inputchain):
-    variables.basis_element_index_map={}
-    variables.basis_index_element_map={}
-    variables.spinlist=inputchain
-    variables.L=len(inputchain)
-    S=max(inputchain)
-    basisn=int(2*S+1)
-    basisstates=np.arange(int((2*S+1)**variables.L))
-    kk=0
-    for j in range(int((2*S+1)**variables.L)): 
-        #improve this dirty workaround
-        x= np.base_repr(j,basisn,variables.L if j == 0 else variables.L-1-int(logn(basisn,j)+0.000000000000001))
-        y=[]
-        for i in range(0,len(x)):   
-            y.append(int(x[i]))  
-        if(all((y[i]<=2*variables.spinlist[i] for i in range(0,len(y))))):    
-            variables.basis_element_index_map[str(y)]=kk
-            variables.basis_index_element_map[kk]=y
-            kk+=1
+
+def _twice(x, what: str) -> int:
+    """Return 2*x as an int, refusing anything that is not a multiple of 1/2."""
+    two = Fraction(x).limit_denominator(1000) * 2
+    if two.denominator != 1 or abs(float(two) - 2 * float(x)) > 1e-12:
+        raise ValueError(f"{what} must be a multiple of 1/2, got {x!r}")
+    return int(two)
+
+
+class Basis:
+    """Product basis of ``len(spins)`` spins, optionally only the states with S^z_tot = ``sz``.
+
+    Parameters
+    ----------
+    spins : sequence of numbers
+        The spin of every site, e.g. ``[1] * 10`` or ``[0.5, 1, 1, 0.5]``.
+    sz : number or None
+        Keep only the states with this total S^z (0, 1, 0.5, ...). ``None`` keeps all.
+
+    Attributes
+    ----------
+    L : int
+        Number of sites.
+    two_s : ndarray of int
+        2 S_i per site.
+    dims : ndarray of int
+        Local dimension 2 S_i + 1 per site.
+    weights : ndarray of int
+        Place value of each site in the integer code (site 0 is the most significant).
+    states : ndarray of int64
+        Integer codes of the basis states, sorted ascending.
+    two_sz : int or None
+        2 S^z_tot of the sector, or None for the full basis.
+    """
+
+    def __init__(self, spins: Iterable, sz=None):
+        spins = list(spins)
+        if not spins:
+            raise ValueError("a chain needs at least one site")
+        self.spins = tuple(spins)
+        self.two_s = np.array([_twice(s, "spin") for s in spins], dtype=np.int64)
+        if np.any(self.two_s < 1):
+            raise ValueError("every spin must be at least 1/2")
+        self.L = len(spins)
+        self.dims = self.two_s + 1
+        full = int(np.prod(self.dims.astype(object)))  # exact, may exceed int64
+        if full >= 2**62:
+            raise ValueError(f"the full Hilbert space ({full} states) is too large to index")
+        self.full_dim = full
+        self.weights = np.ones(self.L, dtype=np.int64)
+        for i in range(self.L - 2, -1, -1):
+            self.weights[i] = self.weights[i + 1] * self.dims[i + 1]
+
+        if sz is None:
+            self.two_sz = None
+            self.states = np.arange(full, dtype=np.int64)
         else:
-            continue   
-    variables.lenbasisstates=kk
-    print("created basis!")
-    
-    
-#works only for S=1
-def createbasis_fast(inputchain):
-    L=len(inputchain)
-    variables.spinlist=inputchain
-    def ternary3(n):
-        xxx=np.base_repr(n,base=3)
-        return [int(i) for i in (L-len(xxx))*'0'+xxx]
-    def ternary3str(n):
-        xxx=np.base_repr(n,base=3)
-        return str([int(i) for i in (L-len(xxx))*'0'+xxx])
-    S=max(inputchain)  
-    L=len(inputchain)
-    variables.basis_index_element_map=dict((h, ternary3(h)) for h in np.arange(int((2*S+1)**L)))
-    variables.basis_element_index_map=dict((ternary3str(h), h) for h in np.arange(int((2*S+1)**L)))
-    variables.lenbasisstates=(2*S+1)**L
-    variables.L=L
-    
-#works for arbitrary spins
-def createbasis_block(two_m_tot,inputchain):
-    filtered_basisstatesmap = {}
-    mapfiltered_basisstates = {}
-   
-    #state to number
-    variables.basis_element_index_map={}
-    #number to state
-    variables.basis_index_element_map={}
-    variables.spinlist=inputchain
-    variables.L=len(inputchain)
-    S=max(inputchain)
-    basisn=int(2*S+1)
-    basisstates=np.arange(int((2*S+1)**variables.L))
-    kk=0
-    for j in range(int((2*S+1)**variables.L)): 
-        #improve this dirty workaround
-        x= np.base_repr(j,basisn,variables.L if j == 0 else variables.L-1-int(logn(basisn,j)+0.000000000000001))
-        y=[]
-        for i in range(0,len(x)):   
-            y.append(int(x[i]))  
-        if(all((y[i]<=2*variables.spinlist[i] for i in range(0,len(y))))):
-            m_tot_i=0
-            for j in range(0,variables.L):
-                m_tot_i+=int(y[j])-(variables.spinlist[j])
-            
-            if (2*m_tot_i==two_m_tot):
-                variables.basis_element_index_map[str(y)]=kk
-                variables.basis_index_element_map[kk]=y
-                kk+=1
-            m_tot_i=0
+            self.two_sz = _twice(sz, "sz")
+            self.states = self._sector_states(self.two_sz)
+            if self.states.size == 0:
+                raise ValueError(f"no state of spins {self.spins} has S^z_tot = {sz}")
+
+    # ------------------------------------------------------------------ construction
+    def _sector_states(self, two_sz: int) -> np.ndarray:
+        """All codes with sum_i 2 m_i = two_sz, built site by site.
+
+        Prefixes that can no longer reach the target are dropped after every site, so memory
+        scales with the sector, not with the full Hilbert space. Appending a digit to a sorted
+        list of prefixes row by row keeps the codes sorted.
+        """
+        total = two_sz + int(self.two_s.sum())  # = 2 * sum_i n_i
+        if total % 2 or total < 0:
+            return np.zeros(0, dtype=np.int64)
+        target = total // 2
+        rest = np.concatenate([np.cumsum(self.two_s[::-1])[::-1][1:], [0]])  # max sum n of later sites
+        codes = np.zeros(1, dtype=np.int64)
+        nsum = np.zeros(1, dtype=np.int64)
+        for i in range(self.L):
+            levels = np.arange(self.dims[i], dtype=np.int64)
+            codes = (codes[:, None] * self.dims[i] + levels[None, :]).ravel()
+            nsum = (nsum[:, None] + levels[None, :]).ravel()
+            keep = (nsum <= target) & (nsum + rest[i] >= target)
+            codes, nsum = codes[keep], nsum[keep]
+        return codes
+
+    # ------------------------------------------------------------------ basic queries
+    def __len__(self) -> int:
+        return int(self.states.size)
+
+    @property
+    def dim(self) -> int:
+        return int(self.states.size)
+
+    @property
+    def is_full(self) -> bool:
+        return self.two_sz is None
+
+    @property
+    def sz(self):
+        return None if self.two_sz is None else self.two_sz / 2
+
+    def __repr__(self) -> str:
+        sector = "full" if self.is_full else f"S^z_tot = {self.two_sz / 2:g}"
+        return f"Basis(L={self.L}, spins={list(self.spins)}, {sector}, dim={self.dim})"
+
+    def level(self, site: int, codes: np.ndarray | None = None) -> np.ndarray:
+        """Local level n = S + m of ``site`` for every state (or for the given codes)."""
+        c = self.states if codes is None else codes
+        return (c // self.weights[site]) % self.dims[site]
+
+    def two_m(self, site: int, codes: np.ndarray | None = None) -> np.ndarray:
+        """2 m of ``site`` for every state, as integers."""
+        return 2 * self.level(site, codes) - self.two_s[site]
+
+    def m(self, site: int) -> np.ndarray:
+        """m of ``site`` for every state."""
+        return self.two_m(site) / 2
+
+    def two_m_all(self) -> np.ndarray:
+        """(dim, L) array of 2 m_i, as int16."""
+        out = np.empty((self.dim, self.L), dtype=np.int16)
+        for i in range(self.L):
+            out[:, i] = self.two_m(i)
+        return out
+
+    def configurations(self) -> np.ndarray:
+        """(dim, L) array of m_i, as floats."""
+        return self.two_m_all() / 2
+
+    def two_sz_total(self) -> np.ndarray:
+        """2 S^z_tot of every state."""
+        tot = np.zeros(self.dim, dtype=np.int64)
+        for i in range(self.L):
+            tot += self.two_m(i)
+        return tot
+
+    def sz_order(self) -> np.ndarray:
+        """Permutation that sorts the states by S^z_tot, keeping their order inside a sector.
+
+        ``H[p][:, p]`` with ``p = basis.sz_order()`` shows the block structure (2021:
+        ``sort_basis_s_z``).
+        """
+        return np.argsort(self.two_sz_total(), kind="stable")
+
+    def label(self, index: int) -> str:
+        """Ket of state ``index`` as m values, e.g. ``'|1,0,-1>'``."""
+        ms = [self.two_m(i, self.states[index : index + 1])[0] for i in range(self.L)]
+        return "|" + ",".join(f"{t // 2}" if t % 2 == 0 else f"{t}/2" for t in ms) + ">"
+
+    # ------------------------------------------------------------------ lookup
+    def index(self, codes, check: bool = True) -> np.ndarray:
+        """Position of each code in ``states``.
+
+        With ``check=False`` codes that are not in the basis return -1 instead of raising.
+        """
+        codes = np.asarray(codes, dtype=np.int64)
+        if self.is_full:
+            idx = codes.copy()
+            bad = (codes < 0) | (codes >= self.full_dim)
         else:
-            continue   
-    variables.lenbasisstates=kk
-    
-#works only for S=1
-def createbasis_block_fast(inputchain,two_m_tot):
-    block=int(two_m_tot/2)
-    L=len(inputchain)
-    variables.spinlist=inputchain
-    def ternary3(n):
-        xxx=np.base_repr(n,base=3)
-        return [int(i) for i in (L-len(xxx))*'0'+xxx]
-    def ternary3str(n):
-        xxx=np.base_repr(n,base=3)
-        return str([int(i) for i in (L-len(xxx))*'0'+xxx])
-    S=max(inputchain)  
-    L=len(inputchain)
-    variables.basis_index_element_map=dict((h, ternary3(h)) for h in np.arange(int((2*S+1)**L)) if((sum([int(ternary3(h)[j])-(variables.spinlist[j]) for j in range(variables.L)])==block) ))
-    variables.lenbasisstates=(2*S+1)**L
-    variables.L=L
+            idx = np.searchsorted(self.states, codes)
+            idx_c = np.minimum(idx, self.dim - 1)
+            bad = self.states[idx_c] != codes
+            idx = idx_c
+        if np.any(bad):
+            if check:
+                raise KeyError("some codes are not in this basis")
+            idx = np.where(bad, -1, idx)
+        return idx
 
+    def code(self, levels: Sequence[int]) -> int:
+        """Integer code of the state with local levels ``levels`` (n_i = S_i + m_i)."""
+        levels = np.asarray(levels, dtype=np.int64)
+        if levels.shape != (self.L,) or np.any(levels < 0) or np.any(levels >= self.dims):
+            raise ValueError(f"levels must be {self.L} integers with 0 <= n_i <= 2 S_i")
+        return int(levels @ self.weights)
 
-#filter a basis, such that only basisvectors with specific "S_z^tot" value are kept
-def filter_basisstates(two_m_tot):
-    filtered_basisstatesmap = {}
-    mapfiltered_basisstates = {}
-   
-    m_tot_i=0
-    kkkkk=0
-    for i in range(0,variables.lenbasisstates):
-        for j in range(0,variables.L):
-            m_tot_i+=m_s_state_i(i,j)
-        if (2*m_tot_i==two_m_tot):
-            filtered_basisstatesmap[kkkkk]= variables.basis_index_element_map[i]
-            mapfiltered_basisstates[str(variables.basis_index_element_map[i])]=kkkkk
-            kkkkk+=1
-        m_tot_i=0
-    variables.basis_element_index_map=mapfiltered_basisstates
-    variables.basis_index_element_map=filtered_basisstatesmap
-    variables.lenbasisstates=kkkkk
+    def find(self, ms: Sequence) -> int:
+        """Index of the product state with magnetisations ``ms`` (e.g. ``[1, 0, -1]``)."""
+        two = [(_twice(m, "m") + int(t)) for m, t in zip(ms, self.two_s)]
+        if len(two) != self.L or any(x % 2 for x in two):
+            raise ValueError(f"{list(ms)} is not a list of allowed m for spins {list(self.spins)}")
+        return int(self.index([self.code([x // 2 for x in two])])[0])
 
-def m_s_state_i(i,j):
-    var6=variables.basis_index_element_map[i]
-    m_s_i_j=int(var6[j])-(variables.spinlist[j])
-    return m_s_i_j
-
-def sort_basis_s_z():
-
-    S=variables.L*max(variables.spinlist)
-    multiplicity_m_z=(2*S)+1
-    sorted_basis_index_to_state={}
-    sorted_basis_state_to_index={}
-    two_m_tot=int(-S*2)
-    kkkkk=0
-    #print(two_m_tot)
-    #print(multiplicity_m_z)
-    for j in range(multiplicity_m_z):
-        #print("two_m_tot",two_m_tot)
-        m_tot_i=0
-        
-        for i in range(0,variables.lenbasisstates):
-            for j in range(0,variables.L):
-                m_tot_i+=m_s_state_i(i,j)
-            
-            #print(m_tot_i)
-            if (2*m_tot_i==two_m_tot):
-                #print("hi")
-                sorted_basis_index_to_state[kkkkk]= variables.basis_index_element_map[i]
-                sorted_basis_state_to_index[str(variables.basis_index_element_map[i])]=kkkkk
-                kkkkk+=1
-            m_tot_i=0 
-            
-        two_m_tot+=2
-    variables.basis_element_index_map=sorted_basis_state_to_index
-    variables.basis_index_element_map=sorted_basis_index_to_state
-    variables.lenbasisstates=kkkkk
+    # ------------------------------------------------------------------ sub-chains
+    def block(self, sites: slice) -> "Basis":
+        """Full basis of the sub-chain ``spins[sites]``."""
+        return Basis(self.spins[sites])

@@ -1,358 +1,147 @@
+"""Spin operators on a :class:`~ed_1D_spinchain.basis.Basis`, as sparse matrices.
+
+Every operator is built with array operations over all basis states at once; there is no
+Python loop over states. Matrix elements follow ``O[row, col] = <row|O|col>``, so
+``sp(basis, i)`` raises m_i by one.
+
+Operators that change S^z_tot (S^+, S^-, S^x, S^y) need the full basis. Operators that keep it
+(S^z, S^+_i S^-_j, S^2_tot) work in a sector too.
+"""
+from __future__ import annotations
+
 import numpy as np
-import sys
-import matplotlib.pyplot as plt
-from matplotlib import cm
-from numpy.lib.scimath import logn
-import scipy
-from scipy.sparse import diags, kron, csr_matrix
-from scipy import sparse, optimize
-from scipy.sparse.linalg import eigs, eigsh
-import datetime
-import copy
-from joblib import Parallel, delayed
-import math
-import random
-from scipy.linalg import expm
-import cmath
-import ed_1D_spinchain.variables as variables
-import ed_1D_spinchain.basis as basis
+import scipy.sparse as sps
 
-def random_state(spinlist_input):
-    len_state=int((2*spinlist_input[0]+1)**len(spinlist_input))
-    row = np.arange(len_state)
-    col = np.zeros(len_state)
-    da=[]
-    for i in range(0,len_state):
-        da.append(random.random())
-    data= np.array(da)
-    #data = np.random.rand(1,len_state)[0]
-    state = csr_matrix((data,(row,col)),shape=(len_state, 1))
-    norm_factor=scipy.sparse.csr_matrix.dot(state.transpose(),state).toarray()[0][0]
-    norm_factor=1/np.sqrt(norm_factor)
-    state= scipy.sparse.csr_matrix.dot(norm_factor,state)
-    return state
+from .basis import Basis
 
-def norm_state(state):
-    norm_factor=scipy.sparse.csr_matrix.dot(state.transpose(),state).toarray()[0][0]
-    norm_factor=1/np.sqrt(norm_factor)
-    return scipy.sparse.csr_matrix.dot(norm_factor,state)
-    
-def real_state(state):
-    state_real=[]
-    for i in state.toarray():
-        #print(i)
-        state_real.append([i[0].real])
-    return sparse.csr_matrix(state_real) 
-
-def m_s_state_i(i,j):
-    var6=variables.basis_index_element_map[i]
-    m_s_i_j=int(var6[j])-(variables.spinlist[j])
-    return m_s_i_j
-
-def identity(kk):
-    return scipy.sparse.identity(kk)
-
-def ladder_factor_up(i,k):
-        return np.sqrt(variables.spinlist[k]*(variables.spinlist[k]+1)-m_s_state_i(i,k)*(m_s_state_i(i,k)+1))
-
-def ladder_factor_down(i,k):
-        return np.sqrt(variables.spinlist[k]*(variables.spinlist[k]+1)-m_s_state_i(i,k)*(m_s_state_i(i,k)-1))
-
-def getstate(j):
-    state_i=[]
-    for i in range(0,len(variables.states)):
-        state_i.append(variables.states[i][j])
-    return csr_matrix(state_i).transpose()
-
-def S_squared_i(i):
-     return variables.spinlist[i]*(variables.spinlist[i]+1)*identity(variables.lenbasisstates)
-
-def S_up_i_a(i): 
-    row=np.zeros(variables.lenbasisstates)
-    col=np.zeros(variables.lenbasisstates)
-    data=np.zeros(variables.lenbasisstates)
-    for j in range(0,variables.lenbasisstates):
-        state=variables.basis_index_element_map[j]
-        k=m_s_state_i(j,i)
-        if (k == variables.spinlist[i]):
-            continue
-        else:
-            state_up = state[:]
-            state_up[i] = state[i] + 1
-            p=variables.basis_element_index_map[str(state_up)]
-            data[j]= ladder_factor_up(j,i)
-            row[j]=j
-            col[j]=p
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def S_down_up_i(i):    
-    row=np.zeros(variables.lenbasisstates)
-    col=np.zeros(variables.lenbasisstates)
-    data=np.zeros(variables.lenbasisstates)
-    for j in range(0,variables.lenbasisstates):
-        state=variables.basis_index_element_map[j]
-        k=m_s_state_i(j,i%(variables.L))
-        l=m_s_state_i(j,(i+1)%(variables.L))
-        if (k == variables.spinlist[i%(variables.L)]):
-                continue
-        if (l == -variables.spinlist[(i+1)%(variables.L)]):
-                continue
-        else:
-            data[j]= ladder_factor_down(j,(i+1)%(variables.L))*ladder_factor_up(j,i%(variables.L))
-            state_up = state[:]
-            state_up[i%(variables.L)] = state[i%(variables.L)] + 1
-            state_up[(i+1)%(variables.L)] = state_up[(i+1)%(variables.L)] - 1
-            
-            p=variables.basis_element_index_map[str(state_up)]
-            
-            row[j]=j
-            col[j]=p         
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def S_z_i(i):
-    row=np.zeros(variables.lenbasisstates)
-    col=np.zeros(variables.lenbasisstates)
-    data=np.zeros(variables.lenbasisstates)
-    for j in range(0,(variables.lenbasisstates)):
-        row[j]=j
-        col[j]=j
-        data[j]=m_s_state_i(j,i)
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def time_reversal():
-    a=expm(-1*1j*cmath.pi*S_y_i(0))
-    for i in range(0,variables.L):
-        a=a.dot(expm(-1j*cmath.pi*S_y_i(i)))
-    return a
-
-def rotation_Z2_Z2(alpha):
-    R=0
-    a=S_x_i(0)
-    for i in range(1,variables.L):
-        a+=S_x_i(i)
-    b=S_z_i(0)
-    for i in range(1,variables.L):
-        b+=S_z_i(i)
-    return expm(-1j*cmath.pi*(a)*alpha),expm(-1j*cmath.pi*(b)*alpha)
-
-def rotation_z(alpha):
-    a=expm(1j*cmath.pi*(S_z_i(0))*alpha)
-    for i in range(1,variables.L):
-        a=a.dot(expm(1j*cmath.pi*(S_z_i(i))*alpha))
-    return a
-
-def rotation_z_i(alpha,i):
-    R=expm(1j*cmath.pi*S_z_i(i)*alpha)
-    return R
-
-def rotation_x_i(alpha,i):
-    R=expm(1j*cmath.pi*S_x_i(i)*alpha)
-    return R
+__all__ = [
+    "sz", "sp", "sm", "sx", "sy", "sz_sz", "exchange", "sz_total", "spin_squared",
+    "spin_squared_total", "expectation", "correlation_zz", "correlation_pm",
+]
 
 
-def rotation_x(alpha):
-    a=expm(1j*cmath.pi*(S_x_i(0))*alpha)
-    for i in range(1,variables.L):
-        a=a.dot(expm(1j*cmath.pi*(S_x_i(i))*alpha))
-    return a
-
-#S=1/2
-def S_x():
-    row= np.array([1,0])
-    col= np.array([0,1])
-    data=(1/2)*np.array([1,1])
-    return csr_matrix((data,(row,col)), shape=(2,2))
-
-def S_x_i_half(j):
-    var4=[]
-    for k in range(0,variables.L):
-        if k==j:  
-            var4.append(S_x())
-        else:
-            var4.append(identity(2))
-    for i in range(0,variables.L-1):
-        var4[i+1]=kron(var4[i],var4[i+1])
-    return(var4[i+1])
-
-def correlation_matrix_S_down_i_S_up_j():
-    row=np.zeros(variables.L**2)
-    col=np.zeros(variables.L**2)
-    data=np.zeros(variables.L**2)
-    kkkk=0
-    for ii in range(0,variables.L):   
-        for jj in range(0,variables.L):
-            row[kkkk]=ii
-            col[kkkk]=jj
-            data[kkkk]=expectationsvalue_correlation_S_down_S_up(ii,jj).toarray()[0]
-            kkkk+=1
-    return csr_matrix((data,(row,col)),shape=(variables.L, variables.L))
-
-def correlation_matrix_S_up_i_S_down_j():
-    row=np.zeros(variables.L**2)
-    col=np.zeros(variables.L**2)
-    data=np.zeros(variables.L**2)
-    kkkk=0
-    for ii in range(0,variables.L):
-        for jj in range(0,variables.L):
-            row[kkkk]=ii
-            col[kkkk]=jj
-            data[kkkk]=expectationsvalue_correlation_S_up_S_down(ii,jj).toarray()[0] 
-            kkkk+=1
-    return csr_matrix((data,(row,col)),shape=(variables.L, variables.L))
-
-def correlation_matrix_S_z_i_S_z_j():
-    row=np.zeros(variables.L**2)
-    col=np.zeros(variables.L**2)
-    data=np.zeros(variables.L**2)
-    kkkk=0
-    for ii in range(0,variables.L):
-        for jj in range(0,variables.L):
-            row[kkkk]=ii
-            col[kkkk]=jj
-            data[kkkk]=expectationsvalue_correlation_Sz_Sz(ii,jj).toarray()[0]
-            kkkk+=1
-    return csr_matrix((data,(row,col)),shape=(variables.L, variables.L))
-
-def expectationsvalue_correlation_Sz_Sz(i,j):
-    var10=scipy.sparse.csr_matrix.dot(S_z_i(i),S_z_i(j))
-    var11=scipy.sparse.csr_matrix.dot(var10,variables.groundstate)
-    return scipy.sparse.csr_matrix.dot(var11.transpose(),variables.groundstate) 
-                                  
-def expectationsvalue_correlation_S_up_S_down(i,j):
-    var12=S_down_up_i(i)
-    var13=scipy.sparse.csr_matrix.dot(var12,variables.groundstate)
-    return scipy.sparse.csr_matrix.dot(var13.transpose(),variables.groundstate) 
-                            
-def expectationsvalue_correlation_S_down_S_up(i,j):
-    var12=S_down_up_i(i).transpose()
-    var13=scipy.sparse.csr_matrix.dot(var12,variables.groundstate)
-    return scipy.sparse.csr_matrix.dot(var13.transpose(),variables.groundstate) 
-
-def expectationvalue_S_z_i(i):
-    var5=scipy.sparse.csr_matrix.dot(S_z_i(i),variables.groundstate)
-    return scipy.sparse.csr_matrix.dot(var5.transpose(),variables.groundstate)
-
-def expectationsvalue_S_squared_i(i):
-    var6=scipy.sparse.csr_matrix.dot(S_squared_i(i),variables.groundstate)
-    return scipy.sparse.csr_matrix.dot(var6.transpose(),variables.groundstate)
+def _ladder_amp(two_s: int, two_m: np.ndarray, up: bool) -> np.ndarray:
+    """sqrt(S(S+1) - m(m±1)), from integers so that no rounding enters before the sqrt."""
+    if up:
+        num = two_s * (two_s + 2) - two_m * (two_m + 2)
+    else:
+        num = two_s * (two_s + 2) - two_m * (two_m - 2)
+    return np.sqrt(num / 4.0)
 
 
-
-def S_up_i_neu(i): 
-    row=np.zeros((variables.lenbasisstates))
-    col=np.zeros((variables.lenbasisstates))
-    data=np.zeros((variables.lenbasisstates))
-    for j in range(0,(variables.lenbasisstates)):
-        state=variables.basis_index_element_map[j]
-        k=m_s_state_i(j,i)
-        if (k == variables.spinlist[i]):
-                continue
-        else:
-            state_up = state[:]
-            state_up[i] = state[i] + 1
-            p=variables.basis_element_index_map[str(state_up)]
-            data[j]= ladder_factor_up(j,i)
-            row[j]=j
-            col[j]=p
-        
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def S_down_i_neu(i): 
-    row=np.zeros((variables.lenbasisstates))
-    col=np.zeros((variables.lenbasisstates))
-    data=np.zeros((variables.lenbasisstates))
-    for j in range(0,(variables.lenbasisstates)):
-        state=variables.basis_index_element_map[j]
-        k=m_s_state_i(j,i)
-        if (k == -(variables.spinlist[i])):
-                continue
-        else:
-            state_up = state[:]
-            state_up[i] = state[i] - 1
-            p=variables.basis_element_index_map[str(state_up)]
-            data[j]= ladder_factor_down(j,i)
-            row[j]=j
-            col[j]=p
-        
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def S_down_up(i):    
-    row=np.zeros(variables.lenbasisstates)
-    col=np.zeros(variables.lenbasisstates)
-    data=np.zeros(variables.lenbasisstates)
-    for j in range(0,variables.lenbasisstates):
-        state=variables.basis_index_element_map[j]
-        k=m_s_state_i(j,i%(variables.L))
-        l=m_s_state_i(j,(i)%(variables.L))
-        if (k == variables.spinlist[i%(variables.L)]):
-                continue
-        if (l == -variables.spinlist[(i+1)%(variables.L)]):
-                continue
-        else:
-            data[j]= ladder_factor_down(j,(i)%(variables.L))*ladder_factor_up(j,i%(variables.L))
-            state_up = state[:]
-            state_up[i%(variables.L)] = state[i%(variables.L)] + 1
-            state_up[(i)%(variables.L)] = state_up[(i)%(variables.L)] - 1
-            p=variables.basis_element_index_map[str(state_up)]
-            row[j]=j
-            col[j]=p
-    return csr_matrix((data,(row,col)),shape=(variables.lenbasisstates, variables.lenbasisstates))
-
-def S_z_tot():
-    var=0
-    for i in range(0,variables.L):
-        var+=S_z_i(i)
-    return var
-
-def S_x_tot():
-    var=0
-    for i in range(0,variables.L):
-        var+=1/2*(S_up_i_neu(i)-S_down_i_neu(i))
-    return var
-
-def S_y_tot():
-    var=0
-    for i in range(0,variables.L):
-        var+=1/2*(S_up_i_neu(i)+S_down_i_neu(i))
-    return var
-
-def S_x_i(i):
-    return 1/2*(S_up_i_neu(i)+S_down_i_neu(i))
-
-def S_y_i(i):
-    return 1/4*scipy.sparse.csr_matrix.dot((S_up_i_neu(i)+S_down_i_neu(i)),((S_up_i_neu(i)+S_down_i_neu(i))))
-import cmath
-
-def S_y_i2(i):
-    return -((1j)/2)*(S_up_i_neu(i)-S_down_i_neu(i))
-
-def casimir_operator_i(i):
-    return 1/4*scipy.sparse.csr_matrix.dot((S_up_i_neu(i)+S_down_i_neu(i)),((S_up_i_neu(i)+S_down_i_neu(i)))) - 1/4*scipy.sparse.csr_matrix.dot((S_up_i_neu(i)-S_down_i_neu(i)),((S_up_i_neu(i)-S_down_i_neu(i))))+scipy.sparse.csr_matrix.dot(S_z_i(i),S_z_i(i))
-
-def casimir_operator_tot():
-    return scipy.sparse.csr_matrix.dot(S_x_tot(),S_x_tot())+ scipy.sparse.csr_matrix.dot(S_y_tot(),S_y_tot())+ scipy.sparse.csr_matrix.dot(S_z_tot(),S_z_tot())+ scipy.sparse.csr_matrix.dot(S_z_tot(),S_z_tot())
+def _need_full(basis: Basis, name: str) -> None:
+    if not basis.is_full:
+        raise ValueError(f"{name} changes S^z_tot; build it on a full basis (Basis(spins))")
 
 
-def expectation(operator):
-    return scipy.sparse.csr_matrix.dot(scipy.sparse.csr_matrix.dot(operator,variables.groundstate).transpose(),variables.groundstate).toarray()[0][0]
+def _from_moves(basis: Basis, cols, new_codes, amps) -> sps.csr_matrix:
+    rows = basis.index(new_codes)
+    return sps.csr_matrix((amps, (rows, cols)), shape=(basis.dim, basis.dim))
 
-def commutator(A,B):
-    c1=scipy.sparse.csr_matrix.dot(variables.groundstate.transpose(),scipy.sparse.csr_matrix.dot(B,scipy.sparse.csr_matrix.dot(A,variables.groundstate)))
-    c2=scipy.sparse.csr_matrix.dot(variables.groundstate.transpose(),scipy.sparse.csr_matrix.dot(A,scipy.sparse.csr_matrix.dot(B,variables.groundstate)))
-    return c1-c2
 
-def back_to_full_basis(state):
-    spinlist_total=variables.spinlist
-    lenbasisstates_total=variables.lenbasisstates
-    reducedbasis_index_element_map=variables.basis_index_element_map
-    basis.createbasis(variables.spinlist)
-    unreducedbasis_index_element_map=variables.basis_index_element_map
-    unreducedbasis_element_index_map=variables.basis_element_index_map
-    lenunreducedbasis_index_element_map=len(unreducedbasis_index_element_map)
-    #psiarraydata=[i[0] for i in state.toarray()]
-    psiarraydata=[variables.groundstate[i].toarray()[0][0] for i in range(0,max(variables.groundstate.shape))]
-    row=[]
-    for j in range(lenbasisstates_total):
-        row.append(unreducedbasis_element_index_map[str(reducedbasis_index_element_map[j])])
-    variables.groundstate=csr_matrix((psiarraydata,(row,np.zeros(lenbasisstates_total))),shape=(lenunreducedbasis_index_element_map, 1))
-    #variables.states[0]=variables.groundstate.toarray()[0]
+def sz(basis: Basis, i: int) -> sps.csr_matrix:
+    """S^z_i (diagonal)."""
+    return sps.diags(basis.two_m(i) / 2.0, format="csr")
+
+
+def sp(basis: Basis, i: int) -> sps.csr_matrix:
+    """S^+_i."""
+    _need_full(basis, "S^+")
+    lev = basis.level(i)
+    ok = np.nonzero(lev < basis.two_s[i])[0]
+    amp = _ladder_amp(basis.two_s[i], 2 * lev[ok] - basis.two_s[i], up=True)
+    return _from_moves(basis, ok, basis.states[ok] + basis.weights[i], amp)
+
+
+def sm(basis: Basis, i: int) -> sps.csr_matrix:
+    """S^-_i."""
+    _need_full(basis, "S^-")
+    lev = basis.level(i)
+    ok = np.nonzero(lev > 0)[0]
+    amp = _ladder_amp(basis.two_s[i], 2 * lev[ok] - basis.two_s[i], up=False)
+    return _from_moves(basis, ok, basis.states[ok] - basis.weights[i], amp)
+
+
+def sx(basis: Basis, i: int) -> sps.csr_matrix:
+    """S^x_i = (S^+_i + S^-_i) / 2."""
+    return ((sp(basis, i) + sm(basis, i)) * 0.5).tocsr()
+
+
+def sy(basis: Basis, i: int) -> sps.csr_matrix:
+    """S^y_i = (S^+_i - S^-_i) / (2i), complex."""
+    return ((sp(basis, i) - sm(basis, i)) * (-0.5j)).tocsr()
+
+
+def exchange_moves(basis: Basis, i: int, j: int):
+    """Columns, new codes and amplitudes of S^+_i S^-_j (i != j); used by the Hamiltonian too."""
+    li, lj = basis.level(i), basis.level(j)
+    ok = np.nonzero((li < basis.two_s[i]) & (lj > 0))[0]
+    amp = (_ladder_amp(basis.two_s[j], 2 * lj[ok] - basis.two_s[j], up=False)
+           * _ladder_amp(basis.two_s[i], 2 * li[ok] - basis.two_s[i], up=True))
+    new = basis.states[ok] + basis.weights[i] - basis.weights[j]
+    return ok, new, amp
+
+
+def exchange(basis: Basis, i: int, j: int) -> sps.csr_matrix:
+    """S^+_i S^-_j. Keeps S^z_tot, so it works in a sector. For i == j it is diagonal."""
+    if i == j:
+        tm = basis.two_m(i)
+        # S^+ S^- = S(S+1) - m^2 + m
+        return sps.diags(basis.two_s[i] * (basis.two_s[i] + 2) / 4.0 - tm**2 / 4.0 + tm / 2.0,
+                         format="csr")
+    cols, new, amp = exchange_moves(basis, i, j)
+    return _from_moves(basis, cols, new, amp)
+
+
+def sz_sz(basis: Basis, i: int, j: int) -> sps.csr_matrix:
+    """S^z_i S^z_j (diagonal)."""
+    return sps.diags(basis.two_m(i) * basis.two_m(j) / 4.0, format="csr")
+
+
+def sz_total(basis: Basis) -> sps.csr_matrix:
+    """S^z_tot (diagonal)."""
+    return sps.diags(basis.two_sz_total() / 2.0, format="csr")
+
+
+def spin_squared(basis: Basis, i: int) -> sps.csr_matrix:
+    """S_i^2 = S_i(S_i+1) times the identity."""
+    t = basis.two_s[i]
+    return sps.identity(basis.dim, format="csr") * (t * (t + 2) / 4.0)
+
+
+def spin_squared_total(basis: Basis) -> sps.csr_matrix:
+    """(S_tot)^2 = (S^z_tot)^2 + sum_{i,j} (S^+_i S^-_j + S^-_i S^+_j) / 2. Works in a sector."""
+    out = sps.diags((basis.two_sz_total() / 2.0) ** 2, format="csr")
+    for i in range(basis.L):
+        for j in range(basis.L):
+            e = exchange(basis, i, j)
+            out = out + 0.5 * (e + e.T)
+    return out.tocsr()
+
+
+def expectation(op, psi: np.ndarray):
+    """<psi|op|psi> for a normalised ``psi``. Real when op is Hermitian and psi is real."""
+    psi = np.asarray(psi).ravel()
+    val = np.vdot(psi, op @ psi)
+    return val.real if np.isrealobj(psi) and np.isrealobj(op.data if sps.issparse(op) else op) else val
+
+
+def correlation_zz(basis: Basis, psi: np.ndarray) -> np.ndarray:
+    """Matrix of <S^z_i S^z_j> in one pass over the state."""
+    p = np.abs(np.asarray(psi).ravel()) ** 2
+    M = basis.two_m_all().astype(np.float64) / 2.0
+    return (M * p[:, None]).T @ M
+
+
+def correlation_pm(basis: Basis, psi: np.ndarray) -> np.ndarray:
+    """Matrix of <S^+_i S^-_j>.
+
+    For i != j the two operators commute, so <S^-_i S^+_j> is entry [j, i] of this matrix.
+    The diagonal holds <S^+_i S^-_i> = <S_i^2 - (S^z_i)^2 + S^z_i>.
+    """
+    psi = np.asarray(psi).ravel()
+    out = np.empty((basis.L, basis.L), dtype=np.result_type(psi, np.float64))
+    for i in range(basis.L):
+        for j in range(basis.L):
+            out[i, j] = np.vdot(psi, exchange(basis, i, j) @ psi)
+    return out.real if np.isrealobj(psi) else out

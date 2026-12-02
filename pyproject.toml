@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ed_1D_spinchain"
+version = "2.0.0"
+description = "Exact diagonalisation of one-dimensional chains of spins of any size S"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "scipy>=1.8", "threadpoolctl>=3"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+tutorial = ["matplotlib", "jupyter"]
+
+[tool.setuptools]
+packages = ["ed_1D_spinchain"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
