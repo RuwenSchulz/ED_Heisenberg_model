@@ -5,29 +5,29 @@ changed from the 2021 version.
 
 ## The Hamiltonian
 
-$$
+```math
 H = \sum_{i=0}^{L-2} \Big[ J_z S^z_i S^z_{i+1} + \tfrac{J_{xy}}{2}\big(S^+_i S^-_{i+1} + S^-_i S^+_{i+1}\big) \Big]
   + bc\,\Big[ J_z S^z_{L-1} S^z_0 + \tfrac{J_{xy}}{2}\big(e^{i\theta} S^+_{L-1} S^-_0 + e^{-i\theta} S^-_{L-1} S^+_0\big) \Big]
   + \sum_{i=0}^{L-1} \Big[ D (S^z_i)^2 - h S^z_i - g S^x_i \Big]
   - \sum_{(i,p)\,\in\,\text{pins}} p\, S^z_i
-$$
+```
 
 `hamiltonian(basis, J_z, J_xy, D, h, g, bc, twist, pins)` returns this as a sparse matrix, with
-θ = `twist`. The transverse field `g` breaks S^z_tot conservation, so it needs the full basis.
+θ = `twist`. The transverse field `g` breaks $`S^z_{tot}`$ conservation, so it needs the full basis.
 
 The boundary bond is set by two numbers. `bc` multiplies the whole bond, so `bc=0` is an open
 chain and `bc=1` a ring. `twist` puts a phase on its x-y part only. The twisted ring of the
-thesis (anti-periodic boundary conditions, APBC, Sec. 4.2), with S^x S^x and S^y S^y flipped and
-S^z S^z kept, is `bc=1, twist=np.pi`. The 2021 code had no twist and used `bc=-1` for APBC,
-which flips S^z S^z as well. Both versions give a half-chain entanglement spectrum in exact pairs
+thesis (anti-periodic boundary conditions, APBC, Sec. 4.2), with $`S^xS^x`$ and $`S^yS^y`$ flipped and
+$`S^zS^z`$ kept, is `bc=1, twist=np.pi`. The 2021 code had no twist and used `bc=-1` for APBC,
+which flips $`S^zS^z`$ as well. Both versions give a half-chain entanglement spectrum in exact pairs
 in the Haldane phase; `tests/test_entanglement.py` checks that for both.
 
 ## Conventions
 
-A basis state is a list of local levels n_i = S_i + m_i, with n = 0 meaning m = −S. It is stored
-as the integer code Σ n_i w_i, with site 0 as the most significant digit. The states are
-therefore ordered lexicographically in (n_0, n_1, …), as in 2021. `Basis(spins, sz=...)` keeps
-only the states with that S^z_tot, in the same order, and is built site by site without listing
+A basis state is a list of local levels $`n_i = S_i + m_i`$, with $`n = 0`$ meaning $`m = -S`$. It is stored
+as the integer code $`\sum_i n_i w_i`$, with site 0 as the most significant digit. The states are
+therefore ordered lexicographically in $`(n_0, n_1, \dots)`$, as in 2021. `Basis(spins, sz=...)` keeps
+only the states with that $`S^z_{tot}`$, in the same order, and is built site by site without listing
 the full Hilbert space. `sz` may be a half-integer.
 
 Matrices follow `O[row, col] = <row|O|col>`, so `sp(basis, i)` raises m_i.
@@ -35,8 +35,8 @@ Matrices follow `O[row, col] = <row|O|col>`, so `sp(basis, i)` raises m_i.
 An entanglement cut is given by `n_left`, the number of sites in the left block. The 2021
 functions took `cut`, the index of the last left site, so `n_left = cut + 1`. Because of the
 digit order a state vector reshapes into the coefficient matrix C[left, right]. Its singular
-values are the Schmidt values Λ_α, and `entanglement_spectrum` returns λ_α = Λ_α², the
-eigenvalues of the reduced density matrices. In a sector C is block diagonal in the S^z of the
+values are the Schmidt values $`\Lambda_\alpha`$, and `entanglement_spectrum` returns $`\lambda_\alpha = \Lambda_\alpha^2`$, the
+eigenvalues of the reduced density matrices. In a sector C is block diagonal in the $`S^z`$ of the
 left block. The decomposition is done block by block, and `return_sz=True` gives that quantum
 number for every value.
 
@@ -50,7 +50,7 @@ vector-sized BLAS work. With 24 threads on a busy machine it was 6 times slower.
 | module | contents |
 |---|---|
 | `basis.py` | `Basis`: codes, sectors, index lookup, `two_m`, `configurations`, `sz_order`, `label`, `find` |
-| `operators.py` | `sz`, `sp`, `sm`, `sx`, `sy`, `sz_sz`, `exchange` (S^+_i S^-_j), `sz_total`, `spin_squared`, `spin_squared_total`, `expectation`, `correlation_zz`, `correlation_pm` |
+| `operators.py` | `sz`, `sp`, `sm`, `sx`, `sy`, `sz_sz`, `exchange` ($`S^+_i S^-_j`$), `sz_total`, `spin_squared`, `spin_squared_total`, `expectation`, `correlation_zz`, `correlation_pm` |
 | `hamiltonian.py` | `hamiltonian`, `lowest_states` |
 | `entanglement.py` | `coefficient_matrix`, `schmidt_values`, `entanglement_spectrum`, `entanglement_entropy`, `reduced_density_matrix` |
 | `states.py` | `product_state`, `random_state`, `embed` (a sector vector into the full basis) |
@@ -71,7 +71,7 @@ entry by entry against a Kronecker-product construction for seven chains, mixed 
 pins and twists included. The XX chain and the transverse-field Ising chain are checked against
 their free-fermion ground-state energies, and the spin-1/2 ring at L = 4, 6, 8 against the
 Bethe-ansatz energies. The sectors must partition the full basis and rebuild its spectrum.
-The spin operators must obey [S^x, S^y] = i S^z and S² = S(S+1). The Schmidt values must match
+The spin operators must obey $`[S^x, S^y] = iS^z`$ and $`S^2 = S(S+1)`$. The Schmidt values must match
 both reduced density matrices, a singlet must give ln 2, and the twisted spin-1 ring must give
 an entanglement spectrum in exact pairs. The reflection must commute with H, and its even
 sector of the open spin-1 chain at L = 6 must have dimension 74 and the ground-state energy
@@ -85,7 +85,7 @@ agree to 2·10⁻¹⁵.
 
 ## Timings
 
-Open Heisenberg chain (J_z = J_xy = 1), sector S^z_tot = 0, the three lowest states and the
+Open Heisenberg chain ($`J_z = J_{xy} = 1`$), sector $`S^z_{tot}`$ = 0, the three lowest states and the
 entanglement spectrum of the half chain. Measured with `python bench/bench.py --old <checkout of
 d45a5ed>` on an AMD Ryzen 9 9900X, one BLAS thread for both versions, on a machine busy with other
 jobs; the short cases are the best of three runs. The 2021 code builds the full basis first and
@@ -105,7 +105,7 @@ dictionaries.
 | 0.5 | 20 | 184,756 | 7.38 ms | 54.9 ms | 558 ms | 13.9 ms | 634 ms | 9.42 s | 11.6 s | 37.7 s | 58.7 s |
 | 0.5 | 24 | 2,704,156 | 125 ms | 2.56 s | 14.6 s | 334 ms | 17.6 s | – | – | – | – |
 
-`docs/speed.png` is drawn from the spin-1 rows. For the spin-1 chain at L = 14 the basis is 1600 times faster and the entanglement spectrum 5900
+For the spin-1 chain at L = 14 the basis is 1600 times faster and the entanglement spectrum 5900
 times. The whole run takes 5.2 s instead of 401 s. Lanczos (`scipy.sparse.linalg.eigsh`, the same
 in both versions) now takes 94 % of that, so a further gain would have to come from more symmetry
 sectors (momentum, parity, spin flip) or a faster matrix-vector product.
@@ -149,16 +149,16 @@ The old names map as follows.
 The comparison with the 2021 code turned up these faults in it. None of them touches the
 Hamiltonian, the energies or the entanglement spectra of a given state.
 
-- `S_up_i_neu` built S^- and `S_down_i_neu` built S^+, and `S_y_i2` was −S^y. `S_x_i` was correct.
-- `S_y_i` returned (S^x)², and `time_reversal` used it and applied site 0 twice.
-- `casimir_operator_tot` computed (S^x_tot)² − (S^y_tot)² + 2 (S^z_tot)². On the chain
-  (1/2, 1, 3/2) it differs from S_tot² by up to 9.
+- `S_up_i_neu` built $`S^-`$ and `S_down_i_neu` built $`S^+`$, and `S_y_i2` was $`-S^y`$. `S_x_i` was correct.
+- `S_y_i` returned $`(S^x)^2`$, and `time_reversal` used it and applied site 0 twice.
+- `casimir_operator_tot` computed $`(S^x_{tot})^2 - (S^y_{tot})^2 + 2(S^z_{tot})^2`$. On the chain
+  (1/2, 1, 3/2) it differs from $`S_{tot}^2`$ by up to 9.
 - `correlation_matrix_S_up_i_S_down_j` and its conjugate ignored j. Every row held the
-  nearest-neighbour exchange ⟨S^-_i S^+_{i+1}⟩.
+  nearest-neighbour exchange $`\langle S^-_i S^+_{i+1}\rangle`$.
 - `entanglement_entropy` failed on a full basis; in a sector it was right.
 - `entanglement_spectrum` and the projectors left the global chain length and basis size at the
   values of a block, so a later call without `createbasis` used the wrong chain.
-- An empty sector (e.g. S^z_tot = 1/2 for integer total spin) gave an empty matrix; it now raises.
+- An empty sector (e.g. $`S^z_{tot}`$ = 1/2 for integer total spin) gave an empty matrix; it now raises.
 - `eigsh` started from a random vector, so a degenerate ground state came back as a different
   vector in every run.
 - With current numpy and scipy the correlation matrices and the rotations no longer ran.
@@ -166,10 +166,10 @@ Hamiltonian, the energies or the entanglement spectra of a given state.
 Six cells of the 2021 tutorial could not run. Four called `createbasiss`, which does not exist
 (one also used the renamed `variables.mapbasisstates`), one used `timeit` without importing it,
 and with current scipy the parity cell fails on `eigsh(…, k=0.6 * L)`. The degeneracy plots
-showed −2 ln λ_α, twice the usual entanglement energies −2 ln Λ_α = −ln λ_α shown now; the
+showed $`-2\ln\lambda_\alpha`$, twice the usual entanglement energies $`-2\ln\Lambda_\alpha = -\ln\lambda_\alpha`$ shown now; the
 degeneracies are the same. They also used the full basis, where the ground state is a degenerate
 multiplet and the plotted spectrum depended on the random start vector; they now use
-S^z_tot = 0. The random state of the
+$`S^z_{tot}`$ = 0. The random state of the
 area-law figure has all amplitudes in [0, 1), so it contains the equal-weight superposition of
 all basis states; the figure now also shows a Gaussian random state.
 
@@ -180,4 +180,4 @@ all basis states; the figure now also shows a Gaussian random state.
 the order parameters of time reversal and Z2×Z2 on infinite MPS, the Haldane and surface gaps,
 the correlation length from the transfer matrix, the entanglement entropy, correlation functions
 and the string order parameter. The notebook was not changed. Its boundary bond with `bc = -1`
-flips only S^x S^x and S^y S^y, as the thesis defines APBC, which is `bc=1, twist=np.pi` here.
+flips only $`S^xS^x`$ and $`S^yS^y`$, as the thesis defines APBC, which is `bc=1, twist=np.pi` here.

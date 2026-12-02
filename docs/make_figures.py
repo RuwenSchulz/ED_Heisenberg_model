@@ -1,10 +1,7 @@
 """Draw the README figures into docs/.
 
     python docs/make_figures.py
-
-The speed figure reads bench/results_2026-12-02.md, the saved output of bench/bench.py.
 """
-import re
 import sys
 from pathlib import Path
 
@@ -81,35 +78,46 @@ def hamiltonian_blocks():
     plt.close(fig)
 
 
-def speed():
-    """Spin-1 chain: one ground state plus entanglement spectrum, 2021 code against now."""
-    rows = []
-    for line in (ROOT / "bench" / "results_2026-12-02.md").read_text().splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) == 10 and re.fullmatch(r"[\d.]+", cells[0]) and cells[0] == "1":
-            t = [float(c.replace(" s", "")) if c != "–" else np.nan for c in cells[3:]]
-            rows.append((int(cells[1]), sum(t[:4]), sum(t[4:])))
-    L, new, old = map(np.array, zip(*rows))
-    fig, ax = plt.subplots(figsize=(6.5, 4.2))
-    ax.plot(L, old, "s-", color=GOLD, lw=2, ms=7, label="2021 code")
-    ax.plot(L, new, "o-", color=BLUE, lw=2, ms=7, label="now")
-    ax.set_yscale("log")
-    ax.set_xlabel("chain length L")
-    ax.set_ylabel("seconds")
-    ax.set_xticks(L)
-    ax.set_title("Spin-1 chain: ground state and entanglement spectrum", loc="left", fontsize=12)
-    ax.annotate(f"{old[-1]:.0f} s", (L[-1], old[-1]), xytext=(8, 0), textcoords="offset points",
-                va="center", color=GOLD)
-    ax.annotate(f"{new[-1]:.0f} s", (L[-1], new[-1]), xytext=(8, 0), textcoords="offset points",
-                va="center", color=BLUE)
-    ax.legend(frameon=False, loc="upper left")
-    ax.grid(axis="y", color="0.85", lw=0.8)
-    fig.savefig(OUT / "speed.png")
+def spin_examples():
+    """Left: gap of the Heisenberg ring for spin 1/2 and spin 1. Right: <S^z_i> of an open
+    spin-1 chain in its lowest S^z_tot = 1 state, with and without spin-1/2 end sites."""
+    def gap(spins):
+        E0, _ = ed.lowest_states(ed.hamiltonian(ed.Basis(spins, sz=0), bc=1), k=1)
+        E1, _ = ed.lowest_states(ed.hamiltonian(ed.Basis(spins, sz=1), bc=1), k=1)
+        return E1[0] - E0[0]
+
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(10.5, 3.9), gridspec_kw={"wspace": 0.3})
+    for S, Ls, col, mk, lab in [(0.5, np.arange(6, 21, 2), GOLD, "s", "spin 1/2"),
+                                (1, np.arange(4, 15, 2), BLUE, "o", "spin 1")]:
+        ax.plot(1 / Ls, [gap([S] * L) for L in Ls], mk + "-", color=col, ms=6, lw=1.8, label=lab)
+    ax.axhline(0.4105, color=BLACK, ls=":", lw=1.2)
+    ax.text(0.185, 0.44, "Haldane gap", fontsize=11)
+    ax.set_xlim(0, 0.27); ax.set_ylim(0, 1.05)
+    ax.set_xlabel("1 / L"); ax.set_ylabel("energy gap")
+    ax.set_title("Heisenberg ring", loc="left", fontsize=12)
+    ax.legend(frameon=False, loc="lower right")
+
+    for chain, col, lab in [([1] * 12, BLUE, "spin-1 chain"),
+                            ([0.5] + [1] * 10 + [0.5], GOLD, "spin 1/2 at both ends")]:
+        b = ed.Basis(chain, sz=1)
+        E, v = ed.lowest_states(ed.hamiltonian(b), k=1)
+        mz = [ed.expectation(ed.sz(b, i), v[:, 0]) for i in range(len(chain))]
+        i = np.arange(len(chain))
+        bx.plot(i, mz, "-", color=col, lw=1.8, label=lab)
+        half = np.array(chain) == 0.5
+        bx.plot(i[~half], np.array(mz)[~half], "o", color=col, ms=6)
+        bx.plot(i[half], np.array(mz)[half], "D", color=col, ms=7, mfc="white", mew=1.8)
+    bx.plot([], [], "D", color=GOLD, ms=7, mfc="white", mew=1.8, label="spin-1/2 site")
+    bx.axhline(0, color="0.6", lw=0.8)
+    bx.set_xlabel("site i"); bx.set_ylabel(r"$\langle S^z_i \rangle$")
+    bx.set_title(r"Open chain, lowest state with $S^z_{tot}=1$", loc="left", fontsize=12)
+    bx.legend(frameon=False, loc="upper center", ncol=1, fontsize=11)
+    fig.savefig(OUT / "spin_examples.png")
     plt.close(fig)
 
 
 if __name__ == "__main__":
     entanglement_pairs()
     hamiltonian_blocks()
-    speed()
+    spin_examples()
     print("wrote", ", ".join(p.name for p in sorted(OUT.glob("*.png"))))
